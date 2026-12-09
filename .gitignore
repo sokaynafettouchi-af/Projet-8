@@ -1,0 +1,19 @@
+# Dossiers générés par ROS 2
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# Fichiers temporaires Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Environnements virtuels
+.venv/
+venv/
+
+# Configuration locale
+.vscode/
+
+# Premier enregistrement incomplet
+data/rosbags/essai_centralise/

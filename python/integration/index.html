@@ -1,0 +1,1125 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Projet 8 - Banc d'essai Vicon multi-drones</title>
+
+<!-- Three.js r128 et OrbitControls compatibles avec les scripts classiques -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#172630;color:#f4f7fa;font-family:Arial,sans-serif;overflow:hidden}
+#scene{position:fixed;inset:0;width:100%;height:100%;z-index:0}
+.panel{position:fixed;z-index:2;background:rgba(5,10,14,.91);border:1px solid #344550;
+border-radius:12px;padding:14px;backdrop-filter:blur(5px);font-size:13px}
+#left{top:12px;left:12px;width:255px;max-height:calc(100vh - 24px);overflow:auto}
+#right{top:12px;right:12px;width:285px;max-height:calc(100vh - 24px);overflow:auto}
+h2{font-size:19px;margin:0 0 12px}
+h3{font-size:14px;margin:15px 0 8px;color:#46d9e8}
+label{display:block;margin:7px 0 3px;color:#cbd6dc}
+input,select,button{width:100%;padding:7px;border-radius:6px;border:1px solid #42535d;
+background:#1b2b35;color:white;margin:3px 0;font-size:12px}
+input[type=range]{padding:0}
+button{cursor:pointer;background:#087f95;border:0;font-weight:bold}
+button:hover{background:#0b9bb4}
+button.secondary{background:#394b56}
+.row{display:flex;gap:6px}
+.row>*{flex:1}
+.stat{padding:7px 0;border-bottom:1px solid #273943}
+.good{color:#00e49b}.bad{color:#ff6262}.warn{color:#ffc247}
+.small{font-size:11px;color:#aab9c1;line-height:1.5}
+#topbar{position:fixed;z-index:3;top:10px;left:50%;transform:translateX(-50%);
+display:flex;gap:5px;flex-wrap:wrap;justify-content:center;max-width:60%}
+#topbar button{width:auto;padding:8px 10px}
+#bottom{position:fixed;z-index:3;bottom:10px;left:50%;transform:translateX(-50%);
+background:#050a0e;border:1px solid #344550;border-radius:8px;padding:8px 13px;font-size:12px}
+canvas.plot{width:100%;height:75px;background:#101b22;border-radius:5px;margin-top:3px}
+#toast{position:fixed;z-index:10;bottom:55px;left:50%;transform:translateX(-50%);
+background:#087f95;padding:9px 15px;border-radius:8px;display:none}
+#left.hidden,#right.hidden{display:none}
+</style>
+</head>
+
+<body>
+<div id="scene"></div>
+
+<div id="topbar">
+  <button onclick="setView('default')">Volière</button>
+  <button onclick="setView('top')">Dessus XY</button>
+  <button onclick="setView('side')">Profil XZ</button>
+  <button onclick="setView('follow')">Formation</button>
+  <button onclick="setView('cam0')">Cam 1</button>
+  <button onclick="setView('cam1')">Cam 2</button>
+  <button onclick="setView('cam2')">Cam 3</button>
+  <button onclick="setView('cam3')">Cam 4</button>
+  <button onclick="setView('cam4')">Cam 5</button>
+</div>
+
+<aside id="left" class="panel">
+  <h2>PROJET 8 — MULTI-DRONES</h2>
+  <div class="small">Banc d'essai Vicon · Simulation cinématique 3D à 100 Hz</div>
+  <div class="stat">Volière : <b>4 × 4 × 3 m</b></div>
+  <div class="stat">Caméras Vicon : <b>5</b> · Champ total : <b>80°</b></div>
+
+  <h3>Scénario</h3>
+  <select id="scenario">
+    <option value="circle">1 — Formation circulaire</option>
+    <option value="stationary">2 — Triangle stationnaire</option>
+    <option value="translation">3 — Translation</option>
+    <option value="aperture">4 — Franchissement ouverture</option>
+  </select>
+  <button onclick="restartScenario()">Lancer le scénario</button>
+
+  <h3>Commande de formation</h3>
+  <label>Correcteur</label>
+  <select id="controller">
+    <option value="P">P</option>
+    <option value="PI">PI</option>
+    <option value="PID">PID</option>
+  </select>
+  <label>Kp : <span id="kpval">1.2</span></label>
+  <input id="kp" type="range" min="0.1" max="5" step="0.1" value="1.2">
+  <label>Ki : <span id="kival">0.08</span></label>
+  <input id="ki" type="range" min="0" max="1" step="0.01" value="0.08">
+  <label>Kd : <span id="kdval">0.15</span></label>
+  <input id="kd" type="range" min="0" max="1" step="0.01" value="0.15">
+
+  <h3>Mesures Vicon</h3>
+  <label>Bruit gaussien (mm) : <span id="noiseval">0</span></label>
+  <input id="noise" type="range" min="0" max="15" step="1" value="0">
+  <label>Probabilité de perte aléatoire des marqueurs (%)</label>
+  <input id="loss" type="range" min="0" max="50" value="0">
+
+  <h3>Paramètres énergétiques</h3>
+  <label>Masse par drone (g)</label>
+  <input id="mass" type="number" min="40" max="200" value="87">
+  <label>Batterie (mAh)</label>
+  <input id="battery" type="number" min="100" max="3000" value="1100">
+  <label>Échelle visuelle</label>
+  <input id="scale" type="range" min="0.5" max="2" step="0.1" value="1">
+
+  <h3>Indicateurs de conformité</h3><div id="metrics" class="small"></div>
+  <h3>Affichage</h3>
+  <label><input id="showCones" type="checkbox" checked style="width:auto"> Cônes des caméras</label>
+  <label><input id="showRays" type="checkbox" checked style="width:auto"> Lignes de visée</label>
+  <label><input id="showMarkers" type="checkbox" checked style="width:auto"> Marqueurs</label>
+  <label><input id="showTrails" type="checkbox" checked style="width:auto"> Traînées</label>
+  <label><input id="showWall" type="checkbox" checked style="width:auto"> Mur et ouverture</label>
+  <button class="secondary" onclick="toggleClean()">Mode épuré (E)</button>
+  <button class="secondary" onclick="resetSimulation()">Réinitialiser</button>
+</aside>
+
+<aside id="right" class="panel">
+  <h2>RECONSTRUCTION VICON · TRIANGULATION</h2>
+  <div class="small">Chaque marqueur est observé par au moins 2 caméras, puis reconstruit par triangulation des rayons. Mise à jour à 100 Hz.</div>
+  <div id="droneStatus"></div>
+
+  <h3>État de formation</h3>
+  <div id="formationStatus" class="small"></div>
+
+
+
+  <h3>Puissance (W)</h3>
+  <canvas id="powerPlot" class="plot"></canvas>
+  <h3>Vitesse (m/s)</h3>
+  <canvas id="speedPlot" class="plot"></canvas>
+  <h3>Erreur de formation (m)</h3>
+  <canvas id="errorPlot" class="plot"></canvas>
+  <h3>Distance minimale (m)</h3>
+  <canvas id="distancePlot" class="plot"></canvas>
+
+  <h3>Bilan énergétique</h3>
+  <div id="energy" class="small"></div>
+  <button onclick="exportCSV()">Exporter les données CSV</button>
+</aside>
+
+<div id="bottom">
+  Simulation : 100 Hz | Temps : <span id="clock">0.00</span> s |
+  Pas : 0.01 s | <span id="runState">EN COURS</span>
+  <button style="width:auto" onclick="togglePause()">Pause / Reprise</button><div class="row"><button onclick="resetSimulation()">Début</button><button onclick="seekFrame(0)">|◀</button><button onclick="seekFrame(csvRows.length-1)">▶|</button><select onchange="speedFactor=+this.value"><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option></select></div><input id="seek" type="range" min="0" max="0" value="0" oninput="seekFrame(+this.value)">
+</div>
+<div id="toast"></div><div id="hud" style="display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:#00eaff;font-size:32px;pointer-events:none">+</div>
+
+<script>
+"use strict";
+
+/* ============================================================
+   1. PARAMÈTRES GÉNÉRAUX
+============================================================ */
+const DT = 0.01;
+const CAM_TARGET = new THREE.Vector3(0,0,1.2);
+const CAMERA_POSITIONS = [
+  [-2, 2, 3], [2, 2, 3], [-2,-2,3], [2,-2,3], [0,2,3]
+];
+const COLORS = [0xff4b4b,0x24dc91,0x329bff];
+const DRONE_NAMES = ["R1","R2","R3"];
+const MARKER_OFFSETS = [
+  [0.045,0.025,0.025],[-0.035,0.035,0.025],
+  [-0.04,-0.03,0.02],[0.03,-0.04,0.035]
+];
+
+let renderer, scene, camera, controls;
+let cage, floor, apertureObjects=[], cameraObjects=[], coneObjects=[], rayObjects=[];
+let drones=[], time=0, paused=false, clean=false;
+let integral=Array(9).fill(0), previousError=Array(9).fill(0);
+let filteredDerivative=Array(9).fill(0);
+let history={power:[],speed:[],error:[],distance:[]};
+let csvRows=[];
+let energySum=0, peakPower=0,samples=0, replayIndex=null, speedFactor=1, activeView="default";
+function trackingError(){return Math.max(...desiredPositions(time).map((p,i)=>p.distanceTo(drones[i].position)));}
+function duration(){return {circle:70,stationary:40,translation:40,aperture:45}[currentScenario];}
+let lastMeasurements=[]; let sightVertices=[], sightLine;
+let currentScenario="circle";
+let transitionStart=0;
+let viewTarget=null;
+
+/* ============================================================
+   2. INITIALISATION THREE.JS
+============================================================ */
+function init3D(){
+  if(!window.THREE || !THREE.OrbitControls){
+    document.body.innerHTML="<h2 style='padding:30px'>Erreur : Three.js ou OrbitControls n'a pas été chargé. Vérifie la connexion Internet puis recharge la page.</h2>";
+    throw new Error("Three.js / OrbitControls indisponible");
+  }
+
+  scene=new THREE.Scene();
+  scene.background=new THREE.Color(0x172630);
+  scene.fog=new THREE.Fog(0x172630,12,30);
+
+  camera=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,0.05,100);
+  camera.position.set(7,-9,7);
+  camera.up.set(0,0,1);
+
+  renderer=new THREE.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  renderer.setSize(innerWidth,innerHeight);
+  document.getElementById("scene").appendChild(renderer.domElement);
+
+  controls=new THREE.OrbitControls(camera,renderer.domElement);
+  controls.target.set(0,0,1.2);
+  controls.enableDamping=true;
+  controls.dampingFactor=0.07;
+
+  scene.add(new THREE.HemisphereLight(0xc9f2ff,0x27323a,1.5));
+  const light=new THREE.DirectionalLight(0xffffff,1.5);
+  light.position.set(4,-5,9);
+  scene.add(light);
+
+  createCage();
+  createApertureWall();
+  createViconCameras();
+  createDrones();
+
+  window.addEventListener("resize",()=>{
+    camera.aspect=innerWidth/innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth,innerHeight);
+  });
+}
+
+/* ============================================================
+   3. VOLIÈRE 4 x 4 x 3 m
+============================================================ */
+function createCage(){
+  const floorGeo=new THREE.PlaneGeometry(4,4,20,20);
+  const floorMat=new THREE.MeshStandardMaterial({
+    color:0x7295a0,transparent:true,opacity:.48,
+    side:THREE.DoubleSide
+  });
+  floor=new THREE.Mesh(floorGeo,floorMat);
+  floor.position.z=0;
+  scene.add(floor);
+
+  const grid=new THREE.GridHelper(4,20,0xd4e7ec,0xb0cbd2);
+  grid.rotation.x=Math.PI/2;
+  grid.position.z=.006;
+  scene.add(grid);
+
+  const points=[
+    [-2,-2,0],[2,-2,0],[2,2,0],[-2,2,0],
+    [-2,-2,3],[2,-2,3],[2,2,3],[-2,2,3]
+  ];
+  const edges=[[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],
+               [0,4],[1,5],[2,6],[3,7]];
+  const vertices=[];
+  edges.forEach(e=>vertices.push(...points[e[0]],...points[e[1]]));
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
+  cage=new THREE.LineSegments(geo,new THREE.LineBasicMaterial({color:0x00d9f0}));
+  scene.add(cage);
+
+  const axes=new THREE.AxesHelper(0.7);
+  axes.position.set(0,0,0.02);
+  scene.add(axes);
+}
+
+/* Mur x=0 avec ouverture libre de 1,80 m x 1,30 m.
+   L'ouverture est centrée en z=1,50 m et en y=0. */
+function createApertureWall(){
+  const wallMat=new THREE.MeshStandardMaterial({
+    color:0x9aaab2,transparent:true,opacity:.22,
+    side:THREE.DoubleSide,roughness:.8
+  });
+  const parts=[
+    {y:0,z:.425,w:4,h:.85},       // partie basse
+    {y:0,z:2.575,w:4,h:.85},      // partie haute
+    {y:-1.45,z:1.5,w:1.1,h:1.3},  // côté gauche
+    {y:1.45,z:1.5,w:1.1,h:1.3}    // côté droit
+  ];
+  parts.forEach(part=>{
+    const mesh=new THREE.Mesh(new THREE.BoxGeometry(.025,part.w,part.h),wallMat);
+    mesh.position.set(0,part.y,part.z);
+    scene.add(mesh);
+    apertureObjects.push(mesh);
+  });
+  const frameMat=new THREE.LineBasicMaterial({color:0xffd166});
+  const framePts=[
+    [0,-.9,.85],[0,.9,.85],[0,.9,2.15],[0,-.9,2.15],[0,-.9,.85]
+  ].map(p=>new THREE.Vector3(...p));
+  const frame=new THREE.Line(new THREE.BufferGeometry().setFromPoints(framePts),frameMat);
+  scene.add(frame);
+  apertureObjects.push(frame);
+}
+
+/* ============================================================
+   4. CAMÉRAS VICON ET CÔNES DE VISION
+============================================================ */
+function createViconCameras(){
+  CAMERA_POSITIONS.forEach((p,i)=>{
+    const position=new THREE.Vector3(...p);
+    const group=new THREE.Group();
+    group.position.copy(position);
+
+    const body=new THREE.Mesh(
+      new THREE.BoxGeometry(.16,.12,.09),
+      new THREE.MeshStandardMaterial({color:0xffa500,emissive:0x482000})
+    );
+    group.add(body);
+
+    const lens=new THREE.Mesh(
+      new THREE.SphereGeometry(.035,12,10),
+      new THREE.MeshBasicMaterial({color:0x00eaff})
+    );
+    lens.position.z=-.055;
+    group.add(lens);
+    scene.add(group);
+    cameraObjects.push(group);
+
+    const direction=CAM_TARGET.clone().sub(position);
+    const length=direction.length();
+    const radius=length*Math.tan(40*Math.PI/180);
+    const cone=new THREE.Mesh(
+      new THREE.ConeGeometry(radius,length,24,1,true),
+      new THREE.MeshBasicMaterial({
+        color:0x00d9ee,transparent:true,opacity:.055,
+        side:THREE.DoubleSide,depthWrite:false
+      })
+    );
+    cone.position.copy(position).add(CAM_TARGET).multiplyScalar(.5);
+    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction.normalize().negate());
+    scene.add(cone);
+    coneObjects.push(cone);
+
+    const lineGeo=new THREE.BufferGeometry().setFromPoints([position,CAM_TARGET]);
+    const line=new THREE.Line(lineGeo,new THREE.LineBasicMaterial({color:0xffff00}));
+    scene.add(line);
+    rayObjects.push(line);
+  });
+}
+
+/* ============================================================
+   5. MODÈLE 3D DES DRONES
+============================================================ */
+function createDrone(index){
+  const group=new THREE.Group();
+  const color=COLORS[index];
+
+  const body=new THREE.Mesh(
+    new THREE.BoxGeometry(.19,.16,.055),
+    new THREE.MeshStandardMaterial({color:0x283b48,metalness:.5,roughness:.35})
+  );
+  group.add(body);
+
+  const top=new THREE.Mesh(
+    new THREE.BoxGeometry(.12,.11,.025),
+    new THREE.MeshStandardMaterial({color})
+  );
+  top.position.z=.04;
+  group.add(top);
+
+  const rotors=[];
+  const rotorPositions=[[.16,.16,0],[-.16,.16,0],[-.16,-.16,0],[.16,-.16,0]];
+
+  rotorPositions.forEach((p,i)=>{
+    const arm=new THREE.Mesh(
+      new THREE.CylinderGeometry(.012,.012,.27,8),
+      new THREE.MeshStandardMaterial({color:0xabb9c0})
+    );
+    arm.position.set(p[0]/2,p[1]/2,0);
+    arm.rotation.z=Math.atan2(p[1],p[0])-Math.PI/2;
+    group.add(arm);
+
+    const rotor=new THREE.Group();
+    rotor.position.set(...p);
+    const hub=new THREE.Mesh(
+      new THREE.CylinderGeometry(.027,.027,.025,12),
+      new THREE.MeshStandardMaterial({color:0xdddddd})
+    );
+    hub.rotation.x=Math.PI/2;
+    rotor.add(hub);
+
+    const blade=new THREE.Mesh(
+      new THREE.BoxGeometry(.17,.012,.008),
+      new THREE.MeshStandardMaterial({color:0xd9e4e8})
+    );
+    rotor.add(blade);
+    const guard=new THREE.Mesh(new THREE.TorusGeometry(.095,.008,8,24),new THREE.MeshStandardMaterial({color:0x26343e}));guard.position.set(...p);group.add(guard);
+    group.add(rotor);
+    rotors.push(rotor);
+  });
+
+  const led=new THREE.Mesh(
+    new THREE.SphereGeometry(.025,12,10),
+    new THREE.MeshBasicMaterial({color:0x00ff9d})
+  );
+  led.position.set(0,-.09,.025);
+  group.add(led);
+
+  const front=new THREE.Mesh(new THREE.BoxGeometry(.045,.025,.035),new THREE.MeshStandardMaterial({color:0x101010}));front.position.set(0,-.09,0);group.add(front);
+  const markers=[];
+  MARKER_OFFSETS.forEach(offset=>{
+    const stem=new THREE.Mesh(
+      new THREE.CylinderGeometry(.003,.003,.045,6),
+      new THREE.MeshBasicMaterial({color:0xffffff})
+    );
+    stem.position.set(offset[0],offset[1],.035);
+    group.add(stem);
+
+    const marker=new THREE.Mesh(
+      new THREE.SphereGeometry(.018,10,8),
+      new THREE.MeshBasicMaterial({color:0xffffff})
+    );
+    marker.position.set(offset[0],offset[1],offset[2]);
+    group.add(marker);
+    markers.push(marker);
+  });
+
+  scene.add(group);
+
+  return {
+    group,rotors,markers,
+    markerOffsets:MARKER_OFFSETS.map(o=>new THREE.Vector3(o[0],o[1],o[2])),
+    position:new THREE.Vector3(
+      [-.45,.45,0][index],
+      [-.25,-.25,.5][index],
+      [0.8,1.2,1.6][index]
+    ),
+    velocity:new THREE.Vector3(),
+    measured:new THREE.Vector3(),
+    previousMeasured:new THREE.Vector3(),
+    lost:0,visibleMarkers:4,power:2.8,
+    trail:[],trailLine:null
+  };
+}
+
+function createDrones(){
+  for(let i=0;i<3;i++) drones.push(createDrone(i));
+}
+
+/* ============================================================
+   6. GÉOMÉTRIE DE FORMATION : 9 VARIABLES q
+   q = [xF,yF,zF,phi,theta,psi,p,qdist,beta]
+============================================================ */
+function formationCoordinates(positions){
+  // Coordonnées généralisées : barycentre, orientation du plan et géométrie.
+  const c=positions.reduce((acc,p)=>acc.add(p.clone()),new THREE.Vector3()).multiplyScalar(1/3);
+  const r1=positions[0].clone().sub(c);
+  const r2=positions[1].clone().sub(c);
+  const r3=positions[2].clone().sub(c);
+  const e1=r1.length()>1e-9?r1.clone().normalize():new THREE.Vector3(1,0,0);
+  let normal=positions[1].clone().sub(positions[0])
+    .cross(positions[2].clone().sub(positions[0]));
+  if(normal.length()<1e-8) normal=new THREE.Vector3(0,0,1);
+  else normal.normalize();
+  let e2=normal.clone().cross(e1);
+  if(e2.length()<1e-8){
+    const fallback=Math.abs(e1.z)<.9?new THREE.Vector3(0,0,1):new THREE.Vector3(0,1,0);
+    e2=fallback.cross(e1);
+  }
+  e2.normalize();
+  const phi=Math.atan2(e2.z,normal.z);
+  const theta=Math.atan2(-e1.z,Math.hypot(e1.x,e1.y));
+  const psi=Math.atan2(e1.y,e1.x);
+  const pLen=r1.length();
+  const qLen=r2.length();
+  const beta=Math.atan2(r3.dot(e2),r3.dot(e1));
+  return [c.x,c.y,c.z,phi,theta,psi,pLen,qLen,beta];
+}
+
+function wrapAngle(a){
+  while(a>Math.PI)a-=2*Math.PI;
+  while(a< -Math.PI)a+=2*Math.PI;
+  return a;
+}
+
+function formationError(qd,q){
+  return qd.map((v,i)=>{
+    let e=v-q[i];
+    if(i===3||i===4||i===5||i===8)e=wrapAngle(e);
+    return e;
+  });
+}
+
+/* ============================================================
+   7. SCÉNARIOS DE RÉFÉRENCE
+============================================================ */
+function smoothQuintic(s){
+  s=Math.max(0,Math.min(1,s));
+  return 10*s**3-15*s**4+6*s**5;
+}
+
+function desiredPositions(t){
+  const scenario=currentScenario;
+  const phase=Math.max(0,t-10);
+  const base=[0,2*Math.PI/3,4*Math.PI/3];
+  const positions=[];
+
+  if(scenario==="circle"){
+    for(let i=0;i<3;i++){
+      const angle=base[i]+2*Math.PI*phase/60;
+      positions.push(new THREE.Vector3(
+        .8*Math.cos(angle),.8*Math.sin(angle),[.7,1.2,1.7][i]
+      ));
+    }
+  }
+
+  if(scenario==="stationary"){
+    for(let i=0;i<3;i++){
+      const angle=base[i];
+      positions.push(new THREE.Vector3(
+        .8*Math.cos(angle),.8*Math.sin(angle),1.2+(i-1)*.5
+      ));
+    }
+  }
+
+  if(scenario==="translation"){
+    const s=smoothQuintic((t-10)/30);
+    const x=-.6+1.2*s;
+    for(let i=0;i<3;i++){
+      const angle=base[i];
+      positions.push(new THREE.Vector3(
+        x+.8*Math.cos(angle),.8*Math.sin(angle),1.2+(i-1)*.5
+      ));
+    }
+  }
+
+  if(scenario==="aperture"){
+    const s=smoothQuintic((t-10)/35);
+    const g=Math.exp(-0.5*((s-.5)/.22)**2);
+    const edge=Math.exp(-0.5*(.5/.22)**2);
+    const contraction=(g-edge)/(1-edge);
+    const radius=.8-.34*contraction;
+    const dz=.5-.2*contraction;
+    const x=-.9+1.8*s;
+    for(let i=0;i<3;i++){
+      const angle=base[i];
+      positions.push(new THREE.Vector3(
+        x+radius*Math.cos(angle),radius*Math.sin(angle),1.5+(i-1)*dz
+      ));
+    }
+  }
+  if(t<10){const a=smoothQuintic(t/10); return positions.map((p,i)=>new THREE.Vector3([-.45,.45,0][i],[-.25,-.25,.5][i],[.8,1.2,1.6][i]).lerp(p,a));}
+  return positions;
+}
+
+/* ============================================================
+   8. MODÈLE VICON : VISIBILITÉ, OCCULTATION ET BRUIT
+============================================================ */
+function gaussianNoise(sigma){
+  if(sigma<=0)return 0;
+  let u=0,v=0;
+  while(u===0)u=Math.random();
+  while(v===0)v=Math.random();
+  return sigma*Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);
+}
+
+// Une caméra virtuelle transforme la position 3D du marqueur en observation image.
+// La reconstruction ne réutilise ensuite que les rayons issus de ces observations.
+function cameraFrame(cameraPosition){
+  const forward=CAM_TARGET.clone().sub(cameraPosition).normalize();
+  let right=forward.clone().cross(new THREE.Vector3(0,0,1));
+  if(right.length()<1e-8)right.set(1,0,0);
+  right.normalize();
+  const up=right.clone().cross(forward).normalize();
+  return {forward,right,up};
+}
+
+function markerObservation(point,cameraPosition){
+  const frame=cameraFrame(cameraPosition);
+  const relative=point.clone().sub(cameraPosition);
+  const depth=relative.dot(frame.forward);
+  if(depth<=0)return null;
+  const nx=relative.dot(frame.right)/depth;
+  const ny=relative.dot(frame.up)/depth;
+  const maxRadius=Math.tan(40*Math.PI/180);
+  if(Math.hypot(nx,ny)>maxRadius)return null;
+  if(point.x < -2 || point.x > 2 || point.y < -2 || point.y > 2 || point.z < 0 || point.z > 3)return null;
+  return {nx,ny,origin:cameraPosition.clone(),frame};
+}
+
+function segmentOccludedByOtherDrone(cameraPosition,markerPoint,ownDrone){
+  const segment=markerPoint.clone().sub(cameraPosition);
+  const lengthSq=segment.lengthSq();
+  for(const other of drones){
+    if(other===ownDrone)continue;
+    const toCenter=other.position.clone().sub(cameraPosition);
+    const u=THREE.MathUtils.clamp(toCenter.dot(segment)/lengthSq,0,1);
+    const closest=cameraPosition.clone().addScaledVector(segment,u);
+    if(closest.distanceTo(other.position)<.13 &&
+       closest.distanceTo(cameraPosition)<markerPoint.distanceTo(cameraPosition)-.04)return true;
+  }
+  return false;
+}
+
+function triangulateRays(observations){
+  // Point minimisant la somme des distances quadratiques aux rayons.
+  const A=Array.from({length:3},()=>[0,0,0]);
+  const b=[0,0,0];
+  observations.forEach(obs=>{
+    const f=obs.frame;
+    const direction=f.forward.clone().addScaledVector(f.right,obs.nx).addScaledVector(f.up,obs.ny).normalize();
+    const d=[direction.x,direction.y,direction.z];
+    const c=[obs.origin.x,obs.origin.y,obs.origin.z];
+    for(let i=0;i<3;i++){
+      for(let j=0;j<3;j++)A[i][j]+=(i===j?1:0)-d[i]*d[j];
+      let value=0;
+      for(let j=0;j<3;j++)value+=((i===j?1:0)-d[i]*d[j])*c[j];
+      b[i]+=value;
+    }
+  });
+  const xyz=solveGaussian(A,b);
+  if(!xyz.every(Number.isFinite))return null;
+  return new THREE.Vector3(xyz[0],xyz[1],xyz[2]);
+}
+
+function reconstructDrone(drone){
+  const lossProbability=Number(document.getElementById("loss").value)/100;
+  const noise=Number(document.getElementById("noise").value)/1000;
+  const reconstructedCenters=[];
+  let reconstructed=0;
+
+  drone.markers.forEach((marker,index)=>{
+    const world=new THREE.Vector3();
+    world.copy(drone.position).add(drone.markerOffsets[index]);
+    const observations=[];
+    CAMERA_POSITIONS.forEach(camArray=>{
+      const cam=new THREE.Vector3(...camArray);
+      if(segmentOccludedByOtherDrone(cam,world,drone))return;
+      const observation=markerObservation(world,cam);
+      if(observation && Math.random()>=lossProbability){observations.push(observation); sightVertices.push(cam.x,cam.y,cam.z,world.x,world.y,world.z);}
+    });
+    if(observations.length>=2){
+      const point=triangulateRays(observations);
+      if(point){
+        reconstructed++;
+        reconstructedCenters.push(point.sub(
+          drone.markerOffsets[index].clone()
+        ));
+      }
+    }
+  });
+
+  drone.visibleMarkers=reconstructed;
+  if(reconstructed>=3){
+    drone.previousMeasured.copy(drone.measured);
+    const estimate=reconstructedCenters.reduce((acc,p)=>acc.add(p),new THREE.Vector3())
+      .multiplyScalar(1/reconstructed);
+    drone.measured.set(
+      estimate.x+gaussianNoise(noise),
+      estimate.y+gaussianNoise(noise),
+      estimate.z+gaussianNoise(noise)
+    );
+    drone.lost=0;
+  }else{
+    // Maintien de la dernière mesure valide.
+    drone.lost++; drone.totalLost=(drone.totalLost||0)+1;
+  }
+}
+
+/* ============================================================
+   9. JACOBIEN NUMÉRIQUE ET RÉSOLUTION PAR PIVOT DE GAUSS
+============================================================ */
+function solveGaussian(A,b){
+  const n=b.length;
+  const M=A.map((row,i)=>row.slice().concat([b[i]]));
+  for(let k=0;k<n;k++){
+    let pivot=k;
+    for(let i=k+1;i<n;i++)if(Math.abs(M[i][k])>Math.abs(M[pivot][k]))pivot=i;
+    if(Math.abs(M[pivot][k])<1e-12){
+      // Régularisation diagonale contrôlée pour les configurations quasi singulières.
+      for(let i=0;i<n;i++)M[i][i]+=1e-8;
+      pivot=k;
+      for(let i=k+1;i<n;i++)if(Math.abs(M[i][k])>Math.abs(M[pivot][k]))pivot=i;
+      if(Math.abs(M[pivot][k])<1e-14)return Array(n).fill(0);
+    }
+    [M[k],M[pivot]]=[M[pivot],M[k]];
+    for(let i=k+1;i<n;i++){
+      const factor=M[i][k]/M[k][k];
+      for(let j=k;j<=n;j++)M[i][j]-=factor*M[k][j];
+    }
+  }
+  const x=Array(n).fill(0);
+  for(let i=n-1;i>=0;i--){
+    let sum=M[i][n];
+    for(let j=i+1;j<n;j++)sum-=M[i][j]*x[j];
+    if(Math.abs(M[i][i])<1e-14)return Array(n).fill(0);
+    x[i]=sum/M[i][i];
+  }
+  return x.map(v=>Number.isFinite(v)?v:0);
+}
+
+function numericalJacobian(xi){
+  const h=1e-6;
+  const J=Array.from({length:9},()=>Array(9).fill(0));
+
+  for(let j=0;j<9;j++){
+    const plus=xi.map((v,i)=>v+(i===j?h:0));
+    const minus=xi.map((v,i)=>v-(i===j?h:0));
+    const qp=formationCoordinates([
+      new THREE.Vector3(...plus.slice(0,3)),
+      new THREE.Vector3(...plus.slice(3,6)),
+      new THREE.Vector3(...plus.slice(6,9))
+    ]);
+    const qm=formationCoordinates([
+      new THREE.Vector3(...minus.slice(0,3)),
+      new THREE.Vector3(...minus.slice(3,6)),
+      new THREE.Vector3(...minus.slice(6,9))
+    ]);
+    for(let i=0;i<9;i++){
+      let delta=qp[i]-qm[i];
+      if(i===3||i===4||i===5||i===8)delta=wrapAngle(delta);
+      J[i][j]=delta/(2*h);
+    }
+  }
+  return J;
+}
+
+/* ============================================================
+   10. COMMANDE P / PI / PID
+============================================================ */
+function controllerOutput(q,qd,qdDot){
+  const error=formationError(qd,q);
+  const type=document.getElementById("controller").value;
+  const kp=Number(document.getElementById("kp").value);
+  const ki=Number(document.getElementById("ki").value);
+  const kd=Number(document.getElementById("kd").value);
+  const tau=.05;
+
+  const result=error.map((e,i)=>{
+    integral[i]=Math.max(-1.5,Math.min(1.5,integral[i]+e*DT));
+    const raw=(e-previousError[i])/DT;
+    filteredDerivative[i]=(tau*filteredDerivative[i]+DT*raw)/(tau+DT);
+    previousError[i]=e;
+
+    let u=qdDot[i]+kp*e;
+    if(type==="PI"||type==="PID")u+=ki*integral[i];
+    if(type==="PID")u+=kd*filteredDerivative[i];
+    return u;
+  });
+  return {result,error};
+}
+
+function desiredFormationVelocity(t){
+  const eps=.01;
+  const before=formationCoordinates(desiredPositions(Math.max(0,t-eps)));
+  const after=formationCoordinates(desiredPositions(t+eps));
+  return after.map((v,i)=>{
+    let d=v-before[i];
+    if(i===3||i===4||i===5||i===8)d=wrapAngle(d);
+    return d/(2*eps);
+  });
+}
+
+/* ============================================================
+   11. ÉNERGIE ET PUISSANCE
+============================================================ */
+function calculatePower(drone){
+  const mass=Number(document.getElementById("mass").value)/1000;
+  const g=9.81;
+  const avionics=2.8;
+  const hover=1.4*Math.pow(mass*g,1.5);
+  const climb=mass*g*Math.max(0,drone.velocity.z)*1.5;
+  const drag=.08*drone.velocity.length()**3;
+  drone.power=avionics+hover+climb+drag;
+  return drone.power;
+}
+
+function updateEnergy(){
+  const totalPower=drones.reduce((s,d)=>s+d.power,0);
+  const average=energySum/Math.max(DT, samples*DT);
+  const peak=peakPower;
+  const energyWh=energySum/3600; // énergie totale consommée par les 3 drones
+  const mah=energyWh/3.8*1000;
+  const battery=Number(document.getElementById("battery").value);
+  const averagePerDrone=average/3;
+
+  document.getElementById("energy").innerHTML=
+    `Puissance instantanée totale : ${totalPower.toFixed(2)} W<br>
+     Puissance moyenne : ${average.toFixed(2)} W<br>
+     Puissance maximale : ${peak.toFixed(2)} W<br>
+     Énergie consommée : ${energyWh.toFixed(4)} Wh<br>
+     Consommation : ${mah.toFixed(1)} mAh<br>
+     Autonomie estimée par drone : ${averagePerDrone>0?(battery/1000*3.8/averagePerDrone).toFixed(2):"—"} h`;
+}
+
+/* ============================================================
+   12. DISTANCES ET INDICATEURS
+============================================================ */
+function minimumDistance(){
+  let min=Infinity;
+  for(let i=0;i<3;i++)for(let j=i+1;j<3;j++){
+    min=Math.min(min,drones[i].position.distanceTo(drones[j].position));
+  }
+  return min;
+}
+
+function updateMetrics(error){
+  const dist=minimumDistance();
+  const dz=Math.min(
+    Math.abs(drones[0].position.z-drones[1].position.z),
+    Math.abs(drones[1].position.z-drones[2].position.z),
+    Math.abs(drones[0].position.z-drones[2].position.z)
+  );
+  const maxError=trackingError();
+  const lost=drones.reduce((s,d)=>s+(d.totalLost||0),0);
+
+  document.getElementById("metrics").innerHTML=
+    `Distance minimale : ${dist.toFixed(3)} m<br>
+     Δz minimal : ${dz.toFixed(3)} m<br>
+     Erreur maximale de suivi : ${(maxError*1000).toFixed(1)} mm<br>
+     Erreur sous 25 mm : <b class="${time>=10&&maxError<.025?'good':'warn'}">${time>=10&&maxError<.025?'OUI':'NON'}</b><br>
+     Trames perdues cumulées : ${lost}`;
+}
+
+/* ============================================================
+   13. MISE À JOUR DES DRONES ET DE LA FORMATION
+============================================================ */
+function updateSimulation(){
+  const desired=desiredPositions(time);
+
+  // Références de formation et état courant
+  const measured=drones.map(d=>d.measured.clone());
+  const q=formationCoordinates(measured);
+  const qd=formationCoordinates(desired);
+  const qdDot=desiredFormationVelocity(time);
+  const control=controllerOutput(q,qd,qdDot);
+
+  const xi=measured.flatMap(p=>[p.x,p.y,p.z]);
+  const J=numericalJacobian(xi);
+  const velocityReference=solveGaussian(J,control.result);
+
+  drones.forEach((drone,i)=>{
+    const v=new THREE.Vector3(
+      velocityReference[i*3],
+      velocityReference[i*3+1],
+      velocityReference[i*3+2]
+    );
+
+    // Limitation de vitesse pour une simulation cinématique stable.
+    if(v.length()>1.5)v.setLength(1.5);
+    drone.velocity.lerp(v,.15);
+    drone.position.addScaledVector(drone.velocity,DT);
+
+    drone.position.x=THREE.MathUtils.clamp(drone.position.x,-1.85,1.85);
+    drone.position.y=THREE.MathUtils.clamp(drone.position.y,-1.85,1.85);
+    drone.position.z=THREE.MathUtils.clamp(drone.position.z,.12,2.85);
+
+    drone.group.position.copy(drone.position);
+    const visualScale=Number(document.getElementById("scale").value);
+    drone.group.scale.setScalar(visualScale);
+    drone.rotors.forEach((r,j)=>{
+      r.rotation.z+=DT*(drone.power*35)*(j%2===0?1:-1);
+    });
+
+    calculatePower(drone);
+    updateTrail(drone,i);
+  });
+
+  sightVertices=[]; drones.forEach(reconstructDrone);
+  if(sightLine){scene.remove(sightLine);sightLine.geometry.dispose();sightLine.material.dispose();} const sg=new THREE.BufferGeometry();sg.setAttribute("position",new THREE.Float32BufferAttribute(sightVertices,3));sightLine=new THREE.LineSegments(sg,new THREE.LineBasicMaterial({color:0x65e9ff,transparent:true,opacity:.18}));scene.add(sightLine);
+  samples++; energySum+=drones.reduce((a,d)=>a+d.power,0)*DT; peakPower=Math.max(peakPower,drones.reduce((a,d)=>a+d.power,0));
+  history.power.push(drones.reduce((s,d)=>s+d.power,0));
+  history.speed.push(drones.reduce((s,d)=>s+d.velocity.length(),0)/3);
+  history.error.push(trackingError());
+  history.distance.push(minimumDistance());
+
+  [history.power,history.speed,history.error,history.distance].forEach(a=>{
+    if(a.length>8000)a.shift();
+  });
+
+  if(Math.round(time*100)%10===0){
+    updateStatus(control.error);
+    updatePlots();
+    updateEnergy();
+  }
+
+  csvRows.push([
+    time,
+    ...drones.flatMap(d=>[d.position.x,d.position.y,d.position.z,
+      d.measured.x,d.measured.y,d.measured.z,d.power,d.visibleMarkers,d.lost]),
+    minimumDistance(),trackingError()
+  ]);
+}
+
+/* ============================================================
+   14. TRAÎNÉES DE TRAJECTOIRE
+============================================================ */
+function updateTrail(drone,index){
+  if(!document.getElementById("showTrails").checked)return;
+  drone.trail.push(drone.position.clone());
+  if(drone.trail.length>180)drone.trail.shift();
+
+  if(drone.trailLine){scene.remove(drone.trailLine);drone.trailLine.geometry.dispose();drone.trailLine.material.dispose();}
+  if(drone.trail.length<2)return;
+
+  const geometry=new THREE.BufferGeometry().setFromPoints(drone.trail);
+  drone.trailLine=new THREE.Line(
+    geometry,new THREE.LineBasicMaterial({color:COLORS[index]})
+  );
+  scene.add(drone.trailLine);
+}
+
+/* ============================================================
+   15. AFFICHAGE DES STATUTS
+============================================================ */
+function updateStatus(error){
+  document.getElementById("droneStatus").innerHTML=drones.map((d,i)=>{
+    const valid=d.visibleMarkers>=3;
+    return `<div class="stat">
+      <b>Drone ${DRONE_NAMES[i]} :
+      <span class="${valid?'good':'bad'}">${valid?'VALIDE':'PERTE'}</span></b><br>
+      Marqueurs : ${d.visibleMarkers}/4<br>
+      Trames perdues : ${d.totalLost||0} (consécutives : ${d.lost})
+    </div>`;
+  }).join("");
+
+  const q=formationCoordinates(drones.map(d=>d.measured));
+  document.getElementById("formationStatus").innerHTML=
+    `Barycentre : (${q[0].toFixed(2)}, ${q[1].toFixed(2)}, ${q[2].toFixed(2)}) m<br>
+     φ : ${q[3].toFixed(3)} rad · θ : ${q[4].toFixed(3)} rad<br>
+     ψ : ${q[5].toFixed(3)} rad<br>
+     p : ${q[6].toFixed(3)} · qdist : ${q[7].toFixed(3)}<br>
+     β : ${q[8].toFixed(3)} rad`;
+
+  updateMetrics(error);
+}
+
+/* ============================================================
+   16. GRAPHIQUES CANVAS 2D
+============================================================ */
+function drawPlot(id,data){
+  const canvas=document.getElementById(id);
+  const ctx=canvas.getContext("2d");
+  const w=canvas.width=canvas.clientWidth*devicePixelRatio;
+  const h=canvas.height=canvas.clientHeight*devicePixelRatio;
+  ctx.clearRect(0,0,w,h);
+  if(data.length<2)return;
+
+  const max=Math.max(...data,0.001);
+  const min=Math.min(...data,0);
+  ctx.strokeStyle="#00d9ee";
+  ctx.lineWidth=1.5*devicePixelRatio;
+  ctx.beginPath();
+  data.forEach((v,i)=>{
+    const x=i/(data.length-1)*w;
+    const y=h-(v-min)/(max-min||1)*h;
+    if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+  const idx=replayIndex===null?data.length-1:Math.min(data.length-1,replayIndex);ctx.strokeStyle="#ffc247";ctx.beginPath();ctx.moveTo(idx/(data.length-1)*w,0);ctx.lineTo(idx/(data.length-1)*w,h);ctx.stroke();ctx.fillStyle="#cbd6dc";ctx.font=`${10*devicePixelRatio}px Arial`;ctx.fillText(max.toFixed(3),4,12*devicePixelRatio);ctx.fillText(min.toFixed(3),4,h-3);
+}
+
+function updatePlots(){
+  drawPlot("powerPlot",history.power);
+  drawPlot("speedPlot",history.speed);
+  drawPlot("errorPlot",history.error);
+  drawPlot("distancePlot",history.distance);
+}
+
+/* ============================================================
+   17. POINTS DE VUE
+============================================================ */
+function setView(type){
+  let p,target=new THREE.Vector3(0,0,1.2);
+  activeView=type; camera.fov=type.startsWith("cam")?80:48;camera.updateProjectionMatrix(); document.getElementById("hud").style.display=type.startsWith("cam")?"block":"none";
+  camera.up.set(0,0,1);
+  if(type==="default")p=new THREE.Vector3(7,-9,7);
+  if(type==="top"){
+    p=new THREE.Vector3(0,0,10);
+    camera.up.set(0,1,0);
+  }
+  if(type==="side")p=new THREE.Vector3(0,-10,2);
+  if(type==="follow"){
+    target=drones.reduce((a,d)=>a.add(d.position),new THREE.Vector3()).multiplyScalar(1/3);
+    p=target.clone().add(new THREE.Vector3(3,-4,2));
+  }
+  if(type.startsWith("cam")){
+    const i=Number(type.slice(3));
+    p=new THREE.Vector3(...CAMERA_POSITIONS[i]);
+    target=CAM_TARGET.clone();
+  }
+  viewTarget={start:camera.position.clone(),end:p,target};
+  transitionStart=performance.now();
+}
+
+function animateView(){
+  if(!viewTarget){if(activeView==="follow"){const c=drones.reduce((a,d)=>a.add(d.group.position),new THREE.Vector3()).multiplyScalar(1/3);camera.position.add(c.clone().sub(controls.target));controls.target.copy(c);}return;}
+  const s=Math.min(1,(performance.now()-transitionStart)/750);
+  const smooth=s*s*(3-2*s);
+  camera.position.lerpVectors(viewTarget.start,viewTarget.end,smooth);
+  controls.target.lerp(viewTarget.target,smooth);
+  if(s>=1)viewTarget=null;
+}
+
+/* ============================================================
+   18. COMMANDES, PAUSE, RÉINITIALISATION, CSV
+============================================================ */
+function restartScenario(){
+  currentScenario=document.getElementById("scenario").value;
+  resetSimulation();
+  showToast("Scénario initialisé");
+}
+
+function resetSimulation(){
+  time=0; energySum=0;peakPower=0;samples=0;replayIndex=null; accumulator=0;
+  integral.fill(0);
+  previousError.fill(0);
+  filteredDerivative.fill(0);
+  history={power:[],speed:[],error:[],distance:[]};
+  csvRows=[];
+  drones.forEach((d,i)=>{
+    d.position.set(
+      [-.45,.45,0][i],[-.25,-.25,.5][i],[.8,1.2,1.6][i]
+    );
+    d.measured.copy(d.position);
+    d.velocity.set(0,0,0);
+    d.lost=0; d.totalLost=0; d.visibleMarkers=4;
+    d.trail=[];
+    if(d.trailLine){scene.remove(d.trailLine);d.trailLine=null;}
+    d.group.position.copy(d.position);
+  });
+  paused=false;
+  document.getElementById("runState").textContent="EN COURS";
+}
+
+function togglePause(){
+  if(replayIndex!==null){replayIndex=null;drones.forEach(d=>d.group.position.copy(d.position));updatePlots();}
+  paused=!paused;
+  document.getElementById("runState").textContent=paused?"PAUSE":"EN COURS";
+}
+
+function toggleClean(){
+  clean=!clean;
+  document.getElementById("left").classList.toggle("hidden",clean);
+  document.getElementById("right").classList.toggle("hidden",clean);
+}
+
+function seekFrame(i){if(!csvRows.length)return;paused=true;replayIndex=Math.max(0,Math.min(i,csvRows.length-1));const row=csvRows[replayIndex];drones.forEach((d,j)=>d.group.position.set(...row.slice(1+9*j,4+9*j)));document.getElementById("seek").value=replayIndex;document.getElementById("runState").textContent="RELECTURE";updatePlots();}
+function exportCSV(){
+  const header=["temps"];
+  for(let i=0;i<3;i++){
+    header.push(`R${i+1}_x`,`R${i+1}_y`,`R${i+1}_z`,
+      `R${i+1}_mes_x`,`R${i+1}_mes_y`,`R${i+1}_mes_z`,
+      `R${i+1}_puissance`,`R${i+1}_marqueurs`,`R${i+1}_pertes`);
+  }
+  header.push("distance_min","erreur_max");
+  const content=[header.join(";"),...csvRows.map(r=>r.join(";"))].join("\n");
+  const blob=new Blob(["\uFEFF"+content],{type:"text/csv;charset=utf-8"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url;
+  a.download="resultats_simulation_vicon.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function showToast(message){
+  const el=document.getElementById("toast");
+  el.textContent=message;
+  el.style.display="block";
+  setTimeout(()=>el.style.display="none",1800);
+}
+
+/* ============================================================
+   19. BOUCLE TEMPS RÉEL À 100 Hz
+============================================================ */
+let accumulator=0,lastFrame=performance.now();
+
+function animate(now){
+  requestAnimationFrame(animate);
+  const elapsed=Math.min((now-lastFrame)/1000,.1);
+  lastFrame=now;
+
+  if(!paused){
+    accumulator+=elapsed*speedFactor;
+    while(accumulator>=DT && time<duration()-1e-8){
+      updateSimulation();
+      time+=DT;
+      accumulator-=DT;
+    }
+  }
+
+  if(time>=duration()-1e-8&&!paused){paused=true;document.getElementById("runState").textContent="TERMINÉ";}
+  const seek=document.getElementById("seek");seek.max=Math.max(0,csvRows.length-1);if(replayIndex===null)seek.value=seek.max;
+  const conesVisible=document.getElementById("showCones").checked;
+  coneObjects.forEach(c=>c.visible=conesVisible);
+  const wallVisible=currentScenario==="aperture"&&document.getElementById("showWall").checked;
+  apertureObjects.forEach(o=>o.visible=wallVisible);
+  rayObjects.forEach(r=>r.visible=false);if(sightLine)sightLine.visible=document.getElementById("showRays").checked;
+
+  const markersVisible=document.getElementById("showMarkers").checked;
+  drones.forEach(d=>d.markers.forEach(m=>m.visible=markersVisible));
+
+  animateView();
+  controls.update();
+  renderer.render(scene,camera);
+  document.getElementById("clock").textContent=(replayIndex===null?time:csvRows[replayIndex][0]).toFixed(2);
+  drones.forEach(d=>{if(d.trailLine)d.trailLine.visible=document.getElementById("showTrails").checked;});
+}
+
+/* ============================================================
+   20. ÉVÉNEMENTS ET DÉMARRAGE
+============================================================ */
+["kp","ki","kd","noise"].forEach(id=>{
+  document.getElementById(id).addEventListener("input",e=>{
+    document.getElementById(id+"val").textContent=e.target.value;
+  });
+});
+
+document.addEventListener("keydown",e=>{
+  if(e.key.toLowerCase()==="e")toggleClean();
+  if(e.code==="Space")togglePause();
+});
+
+try{
+  init3D();
+  drones.forEach(d=>{
+    d.group.position.copy(d.position);
+    d.measured.copy(d.position);
+  });
+  updateStatus(Array(9).fill(0));
+  setView("default");
+  requestAnimationFrame(animate);
+}catch(error){
+  console.error(error);
+  const message=document.createElement("div");
+  message.style.cssText="position:fixed;inset:20px;background:#260d0d;color:white;padding:20px;z-index:99";
+  message.textContent="Impossible de charger Three.js ou OrbitControls. Vérifie la connexion Internet puis recharge index.html.";
+  document.body.appendChild(message);
+}
+</script>
+</body>
+</html>
